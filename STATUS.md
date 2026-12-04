@@ -51,6 +51,10 @@
 - [ ] Next M1 step: create the message VPN objects through SEMP (publisher/consumer client users, ACL profile, `demo.processing.v1`, `demo.audit.v1`, DMQ with DMQ-eligibility, quotas and TTL), publish a guaranteed test event with broker tooling, check both queues, then restart the container and the instance to show messages persist.
 - [ ] After apply: check bootstrap and SSM access, create the VPN, queues, ACLs and DMQ through SEMP, publish a guaranteed test event, and check that it survives a restart.
 
+**Security finding (2026-12-04):** the broker's out-of-the-box `default` VPN has `authenticationBasicType: none`, so any username and password is accepted, and the `default` client username is enabled. This is only reachable through SSM today, but the M1 SEMP configuration must switch on internal basic auth and disable or restrict the `default` user before any port is opened (M4).
+
+**GUI access:** Broker Manager is reached by an SSM tunnel to 8080. Try Me! also needs a second tunnel, `AWS-StartPortForwardingSessionToRemoteHost`, from `host=<container IP>` (172.17.0.2) port 8008 to `localhost:8008`. Port 8008 isn't published by the container. Optional later: publish `127.0.0.1:8008` in the user data (needs an instance replacement).
+
 **M1 open items:** no budget email yet (budget not in plan). Session Manager plugin not installed (needed for `tunnel`). Not yet confirmed on a running broker: the `username_admin_passwordfilepath` config key.
 
 ## Next steps

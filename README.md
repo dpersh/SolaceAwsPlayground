@@ -17,6 +17,10 @@ A personal sandbox that tests this async path: publisher page → API → Lambda
 dotnet test SolacePlayground.slnx
 ```
 
+## Runbooks
+
+- [Broker Manager GUI and Try Me! demo](docs/runbook-broker-gui-demo.md): start the broker, open SSM tunnels, sign in, send test messages, shut down.
+
 ## Layout
 
 `infra/` Terraform · `broker/` broker bootstrap and SEMP scripts · `src/` Lambdas and contracts · `web/` pages · `scripts/` deploy, test and teardown helpers · `tests/` · `docs/`

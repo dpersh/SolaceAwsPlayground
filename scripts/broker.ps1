@@ -13,6 +13,8 @@ param(
   [int]$LocalPort = 8080
 )
 $ErrorActionPreference = 'Stop'
+# Pick up tools installed after this shell started (terraform, session-manager-plugin).
+$env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
 $infra = Join-Path $PSScriptRoot '..\infra'
 $id = terraform -chdir="$infra" output -raw broker_instance_id
 $region = terraform -chdir="$infra" output -raw region

@@ -130,7 +130,11 @@ def desired():
         # queue binding stayed down with "Permission Not Allowed" (observed M2). Only the bridge consumes.
         ("MsgVpnQueue", f"{V}/queues", Q_PROC, {
             "queueName": Q_PROC, "accessType": "exclusive", "owner": f"#rdp/{RDP}", "permission": "no-access",
+            # D-014: redelivery delay MUST stay off for an RDP-bound queue. Observed on 10.26:
+            # with redeliveryDelayEnabled=true the queue binding stays down with
+            # "Redelivery delay support required" (no delivery at all). 11 attempts in ~10 s, then DMQ.
             "maxMsgSpoolUsage": 500, "maxRedeliveryCount": 10, "deadMsgQueue": Q_DMQ,
+            "redeliveryDelayEnabled": False,
             "respectTtlEnabled": False, "rejectMsgToSenderOnDiscardBehavior": "always",
             "ingressEnabled": True, "egressEnabled": True,
         }, "upsert"),

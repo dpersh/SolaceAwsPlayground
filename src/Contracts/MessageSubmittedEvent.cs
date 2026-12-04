@@ -11,7 +11,7 @@ public sealed record MessageSubmittedEvent(
     [property: JsonPropertyName("eventType")] string EventType,
     [property: JsonPropertyName("schemaVersion")] int SchemaVersion,
     [property: JsonPropertyName("correlationId")] Guid CorrelationId,
-    [property: JsonPropertyName("occurredAt")] DateTimeOffset OccurredAt,
+    [property: JsonPropertyName("occurredAt"), JsonConverter(typeof(UtcMillisecondsConverter))] DateTimeOffset OccurredAt,
     [property: JsonPropertyName("data")] MessageData Data)
 {
     public const string Type = "demo.message.submitted";
@@ -27,7 +27,9 @@ public sealed record MessageSubmittedEvent(
     public static MessageSubmittedEvent Create(string text, Guid? eventId = null, DateTimeOffset? now = null)
     {
         var id = eventId ?? Guid.NewGuid();
-        return new(id, Type, Version, id, (now ?? DateTimeOffset.UtcNow).ToUniversalTime(), new MessageData(text));
+        var t = (now ?? DateTimeOffset.UtcNow).ToUniversalTime();
+        t = new DateTimeOffset(t.Ticks - t.Ticks % TimeSpan.TicksPerMillisecond, TimeSpan.Zero); // ms precision
+        return new(id, Type, Version, id, t, new MessageData(text));
     }
 
     public string ToJson() => JsonSerializer.Serialize(this, JsonOptions);
@@ -41,6 +43,16 @@ public sealed record MessageSubmittedEvent(
 }
 
 public sealed record MessageData([property: JsonPropertyName("text")] string Text);
+
+/// <summary>Writes UTC timestamps as yyyy-MM-ddTHH:mm:ss.fffZ (schema requires a trailing Z); reads any ISO-8601.</summary>
+public sealed class UtcMillisecondsConverter : JsonConverter<DateTimeOffset>
+{
+    public override DateTimeOffset Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        => DateTimeOffset.Parse(reader.GetString()!, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind);
+
+    public override void Write(Utf8JsonWriter writer, DateTimeOffset value, JsonSerializerOptions options)
+        => writer.WriteStringValue(value.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture));
+}
 
 public static class Topics
 {

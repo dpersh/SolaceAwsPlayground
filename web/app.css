@@ -1,0 +1,25 @@
+:root { --bg:#0f1720; --panel:#17212c; --ink:#e6edf3; --muted:#8b98a5; --accent:#00c895; --warn:#f0a35e; --err:#ff6b6b; --line:#26323f; }
+* { box-sizing: border-box; }
+body { margin:0; font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+header { padding:18px 28px; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:16px; }
+header h1 { font-size:18px; margin:0; font-weight:600; }
+header nav { margin-left:auto; display:flex; gap:14px; }
+header a { color:var(--muted); text-decoration:none; } header a:hover, header a.active { color:var(--accent); }
+main { max-width:1100px; margin:0 auto; padding:24px 28px; }
+.pipeline { color:var(--muted); font-size:13px; margin:0 0 20px; }
+.panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:18px; margin-bottom:18px; }
+textarea { width:100%; min-height:90px; background:#0b1118; color:var(--ink); border:1px solid var(--line); border-radius:8px; padding:10px; font:inherit; resize:vertical; }
+button { background:var(--accent); color:#03231a; border:0; border-radius:8px; padding:10px 18px; font-weight:600; cursor:pointer; }
+button:disabled { opacity:.5; cursor:wait; }
+.row { display:flex; gap:12px; align-items:center; margin-top:12px; }
+.muted { color:var(--muted); font-size:13px; }
+.ok { color:var(--accent); } .err { color:var(--err); } .warn { color:var(--warn); }
+table { width:100%; border-collapse:collapse; font-size:14px; }
+th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+th { color:var(--muted); font-weight:500; font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
+td.num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+td.text { white-space:pre-wrap; word-break:break-word; }
+code { font-family:ui-monospace, Consolas, monospace; font-size:12px; color:var(--muted); }
+tr.new { animation:flash 2.5s ease-out; }
+@keyframes flash { from { background:rgba(0,200,149,.35); } to { background:transparent; } }
+.status { display:flex; gap:18px; flex-wrap:wrap; }

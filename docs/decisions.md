@@ -50,12 +50,20 @@ Access logs need the Region-wide `aws_api_gateway_account` CloudWatch role. Befo
 ## D-013 No aws:SourceAccount condition on API Gateway service-role trust — ACCEPTED 2026-12-04 (pending apply)
 Observed: with `aws:SourceAccount` in the trust policy, every ingress call returned HTTP 500 with "API Gateway does not have permission to assume the provided role" (from TestInvokeMethod). The CloudWatch logging role had the same problem, so access logs stayed empty. Fix: plain `apigateway.amazonaws.com` trust. Mitigation: attaching a role to an API requires `iam:PassRole`, which other accounts can't get. A generic "always add SourceAccount" rule doesn't fit every AWS service. Test it.
 
-## D-014 RDP redelivery policy — PROPOSED 2026-12-04 (operator decision)
+## D-014 RDP redelivery policy — REVISED 2026-12-04: keep defaults (no redelivery delay), backoff deferred
+The operator chose option B (backoff, 20 attempts), but on broker 10.26 an **RDP queue binding refuses to come up when the queue has `redeliveryDelayEnabled: true`**: binding `up=false`, `lastFailureReason: "Redelivery delay support required"`, 388 failed binds, nothing delivered. The SEMP spec accepted the setting, so only a running test showed this. Reverted to `maxRedeliveryCount 10`, no delay (about 10 s retry window, then DMQ, manual replay). The operator also deprioritized backoff for this POC (happy-path focus). Options for later: a larger `maxRedeliveryCount`, `maxRedeliveryCount 0` plus TTL, or check whether a newer broker version supports redelivery delay for RDPs.
 Observed in M2: with `maxRedeliveryCount: 10` and no redelivery delay, a failing ingress got 11 attempts in about 10 s (bursts of 3, one per connection) and the message went to the DMQ. Any API Gateway blip or redeploy over about 10 s needs a manual replay.
 Options, all supported by broker 10.26 (verified in its SEMP spec):
 - **A. Backoff plus long bound (recommended):** `redeliveryDelayEnabled: true`, initial 1000 ms, multiplier 200 (x2), max 60000 ms; `maxRedeliveryCount: 0` (forever); `respectTtlEnabled: true`, `maxTtl: 86400`, so after 24 h a message expires to the DMQ. REST consumer `rejectedStatusCodeList: "413,415"` sends permanent ingress errors straight to the DMQ. Rides out outages up to 24 h without manual work. Trade-off: one permanently failing message is retried at most once a minute for a day.
 - B. Backoff with a finite count, e.g. 20 attempts ≈ 15 min, then DMQ.
 - C. Keep the current settings (fast DMQ, manual replay).
+
+## D-015 Demo build path — ACCEPTED 2026-12-04 (operator)
+Goal: a clickable end-to-end demo. Publish page button → Solace topic → `demo.processing.v1` → RDP → API Gateway → SQS → consumer Lambda → DynamoDB → observer page.
+- **Publisher:** C# Lambda (dotnet10, x86_64) in the private subnets that publishes through **Solace REST messaging** (`POST /TOPIC/...`, `Solace-Delivery-Mode: persistent`, `Solace-DMQ-Eligible: true`) as `pg-publisher` to the broker's private IP on port 9000. This is the plan's documented REST fallback instead of the native .NET SMF SDK. The persistent semantics were verified in M1 and M2 (200 only after spooling, 7 ms median). Port 9000 is plaintext HTTP **inside the VPC only**, reachable solely from the publisher Lambda's security group. TLS (9443 with a broker server certificate) is deferred.
+- **Web:** a **local demo server** (ASP.NET Core minimal API on localhost) serves `publisher.html` and `observer.html`. It invokes the publisher Lambda and reads DynamoDB using the operator's own AWS credentials. No public demo API, no query Lambda (deviation from PLAN §6 for demo simplicity).
+- **Consumer:** C# Lambda with SQS event source mapping (batch 5, window 0, max concurrency 2, ReportBatchItemFailures), conditional `PutItem` on `eventId`, and duplicate tolerance, writing to a DynamoDB on-demand table (the observer's data source).
+- **Language:** C#/.NET 10 throughout.
 
 ## D-007 Repository under version control — ACCEPTED 2026-12-03
 `git init -b main` was run in `Solace-Test/`; no commits yet. Checked with `git check-ignore` that `*.tfstate`, `*.tfvars`, `.env` and `bin/` are ignored and that `*.tfvars.example` is still tracked.

@@ -19,6 +19,7 @@ dotnet test SolacePlayground.slnx
 
 ## Runbooks
 
+- **[End-to-end messaging demo](docs/runbook-e2e-demo.md)**: press Publish on one page, see the processed event on another (about 115 ms warm).
 - [Broker Manager GUI and Try Me! demo](docs/runbook-broker-gui-demo.md): start the broker, open SSM tunnels, sign in, send test messages, shut down.
 
 ## Layout

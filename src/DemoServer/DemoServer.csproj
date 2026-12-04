@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>SolacePlayground.DemoServer</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="AWSSDK.DynamoDBv2" Version="4.1.0.4" />
+    <PackageReference Include="AWSSDK.Lambda" Version="4.1.4.1" />
+    <PackageReference Include="AWSSDK.Signin" Version="4.1.1.1" />
+  </ItemGroup>
+</Project>

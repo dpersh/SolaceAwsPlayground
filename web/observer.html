@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Solace playground · Observer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+  <h1>Solace playground</h1>
+  <nav><a href="publisher.html" target="publisher">Publisher ↗</a><a href="observer.html" class="active">Observer</a></nav>
+</header>
+<main>
+  <div class="panel status">
+    <span>Processed events: <b id="count">0</b></span>
+    <span class="muted">Last refresh: <span id="refreshed">never</span></span>
+    <span id="conn" class="muted">connecting…</span>
+  </div>
+  <section class="panel">
+    <table>
+      <thead><tr>
+        <th>Processed</th><th>Text</th><th>Event ID</th>
+        <th class="num" title="occurredAt (publisher Lambda) → SQS SentTimestamp">Publish→SQS</th>
+        <th class="num" title="SQS SentTimestamp → consumer Lambda start">SQS→Lambda</th>
+        <th class="num" title="occurredAt → consumer Lambda start">Total</th>
+      </tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <p class="muted">Polls every 2 s (no overlapping requests; backs off on errors). Latencies use publisher, SQS and consumer clocks (all AWS-synced). Bounded table scan: sandbox only.</p>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const seen = new Set();
+let first = true, delay = 2000, inFlight = false;
+
+function cell(tr, text, cls) { const td = document.createElement('td'); td.textContent = text ?? ''; if (cls) td.className = cls; tr.appendChild(td); return td; }
+const ms = (v) => (v > 0 && v < 86400000) ? v.toLocaleString() + ' ms' : '—';
+
+function render(items) {
+  const body = $('rows'); body.replaceChildren();
+  for (const it of items) {
+    const tr = document.createElement('tr');
+    if (!first && !seen.has(it.eventId)) tr.className = 'new';
+    cell(tr, new Date(it.processedAtMs).toLocaleTimeString());
+    cell(tr, it.text, 'text');
+    const c = cell(tr, ''); const code = document.createElement('code'); code.textContent = it.eventId.slice(0, 8) + '…'; code.title = it.eventId; c.appendChild(code);
+    cell(tr, ms(it.solaceToSqsMs), 'num');
+    cell(tr, ms(it.sqsToLambdaMs), 'num');
+    cell(tr, ms(it.totalMs), 'num');
+    body.appendChild(tr);
+  }
+  items.forEach((it) => seen.add(it.eventId));
+  first = false;
+}
+
+async function poll() {
+  if (inFlight) return;
+  inFlight = true;
+  try {
+    const r = await fetch('/api/messages', { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const data = await r.json();
+    render(data.items);
+    $('count').textContent = data.scanned;
+    $('refreshed').textContent = new Date().toLocaleTimeString();
+    $('conn').textContent = 'connected'; $('conn').className = 'ok';
+    delay = 2000;
+  } catch (e) {
+    $('conn').textContent = 'error: ' + e.message + ' (retrying in ' + Math.round(delay * 2 / 1000) + ' s)'; $('conn').className = 'err';
+    delay = Math.min(delay * 2, 30000);
+  } finally {
+    inFlight = false;
+    setTimeout(poll, delay);
+  }
+}
+poll();
+</script>
+</body>
+</html>

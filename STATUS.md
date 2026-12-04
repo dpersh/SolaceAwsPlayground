@@ -118,6 +118,13 @@
 6. **Open:** the API Gateway access log stays empty even after the logging-role trust fix. Investigate in M3 (account-level role setting may need re-applying). Not blocking: RDP counters and SQS are the evidence.
 7. Tooling: the PS 5.1 runner hung on non-ASCII output (fixed: text-mode queries).
 
+**Latency (2026-12-04, 10 sequential msgs, ms clocks, chrony-synced EC2 vs SQS SentTimestamp):**
+- REST publish → Solace ack (spooled): min 7 / **median 7** / max 9 ms.
+- Publish → in SQS (Solace → RDP → HTTPS → API Gateway → SQS): min 51 / **median 56** / max 118 ms.
+- The earlier "1–2 s" came from Solace's whole-second `spooledTime` and a single sample.
+
+**Redelivery delay is incompatible with RDP (10.26):** setting `redeliveryDelayEnabled: true` on the processing queue (D-014 option B) took the RDP queue binding down with "Redelivery delay support required", so nothing was delivered while it was set. Reverted, and the 11 queued messages then delivered (11/11 ok). D-014 revised; backoff deferred (operator: happy-path focus).
+
 - [x] Test sequence after the fix:
   1. Configure the RDP.
   2. Happy path with the consumer absent: Solace drains, SQS holds matching JSON, audit keeps its copy.
@@ -126,6 +133,18 @@
   5. Forced 502: Solace retains and retries; restore and confirm delivery.
   6. RDP disabled: backlog builds; re-enable and confirm it drains.
   7. Purge and stop.
+
+## E2E demo build (D-015) — code done, plan awaiting approval (2026-12-04)
+
+- [x] `src/Publisher`: C# Lambda (dotnet10) that validates the text and does a Solace REST persistent, DMQ-eligible publish as `pg-publisher`. Returns 202 with eventId and brokerAckMs, 400 for invalid input, 503 on reject or timeout ("uncertain").
+- [x] `src/Consumer`: C# Lambda for SQS batches with ReportBatchItemFailures, conditional `PutItem` (insert / identical duplicate OK / conflict fails), storing occurredAtMs, sqsSentMs and processedAtMs for latency display.
+- [x] `src/DemoServer`: localhost:5080, serves `web/publisher.html` and `web/observer.html`, invokes the publisher and scans DynamoDB using the operator's `aws login` session (AWSSDK.Signin).
+- [x] `dotnet build`: 0 warnings, 0 errors. `dotnet test`: **24 passed** (16 contracts, 8 consumer: valid, invalid ×3, duplicate, conflict, partial batch, store failure).
+- [x] Terraform `infra/demo.tf`: DynamoDB, both Lambdas, the SQS event source mapping (batch 5, window 0, max concurrency 2), the publisher-only security-group path to broker port 9000, and bootstrap changes (9000 on the private IP, 8008 on localhost).
+- [x] Plan applied on 2026-12-04: 17 add, 3 destroy. New broker `i-0041fb310cd9b3f0d` (10.40.0.6). Port 9000 published on the private IP only. **Queues, users and RDP survived the replacement on the spool volume.** RDP up, 3/3 connections.
+- [x] Smoke test (direct publisher invoke → DynamoDB): cold total 937 ms (SQS→Lambda 784), warm-publisher total 799 ms (consumer still cold).
+- [x] **Button demo through the pages:** Publish → `202`, Solace ack 10 ms, round trip 278 ms. The Observer showed it on the next poll: **publish→SQS 56 ms, SQS→Lambda 59 ms, total 115 ms** (warm).
+- [x] Runbook: `docs/runbook-e2e-demo.md`.
 
 ## Next steps
 

@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Solace playground · Publisher</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+  <h1>Solace playground</h1>
+  <nav><a href="publisher.html" class="active">Publisher</a><a href="observer.html" target="observer">Observer ↗</a></nav>
+</header>
+<main>
+  <p class="pipeline">Button → publisher Lambda → <b>Solace topic</b> demo/message/submitted/v1 → queue demo.processing.v1 → RDP → API Gateway → <b>SQS</b> → consumer Lambda → DynamoDB → Observer</p>
+
+  <section class="panel">
+    <label for="text" class="muted">Message text (1–1000 characters)</label>
+    <textarea id="text" maxlength="1000">Hello from Solace</textarea>
+    <div class="row">
+      <button id="send">Publish</button>
+      <span id="result" class="muted">202 means Solace stored the event (accepted). Processing happens asynchronously; watch the Observer.</span>
+    </div>
+  </section>
+
+  <section class="panel">
+    <table>
+      <thead><tr><th>Sent</th><th>Text</th><th>Event ID</th><th class="num">Solace ack</th><th class="num">Round trip</th><th>Result</th></tr></thead>
+      <tbody id="history"></tbody>
+    </table>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+function cell(tr, text, cls) { const td = document.createElement('td'); td.textContent = text ?? ''; if (cls) td.className = cls; tr.appendChild(td); return td; }
+
+$('send').addEventListener('click', async () => {
+  const text = $('text').value;
+  if (!text.trim()) { $('result').textContent = 'Text must not be blank.'; $('result').className = 'err'; return; }
+  $('send').disabled = true;
+  $('result').textContent = 'Publishing…'; $('result').className = 'muted';
+  const tr = document.createElement('tr');
+  cell(tr, new Date().toLocaleTimeString());
+  cell(tr, text, 'text');
+  try {
+    const r = await fetch('/api/messages', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+    const body = await r.json();
+    const idCell = cell(tr, ''); const code = document.createElement('code'); code.textContent = body.eventId ?? '—'; idCell.appendChild(code);
+    cell(tr, body.brokerAckMs != null ? body.brokerAckMs + ' ms' : '—', 'num');
+    cell(tr, body.lambdaInvokeMs != null ? body.lambdaInvokeMs + ' ms' : '—', 'num');
+    if (r.status === 202) { cell(tr, '202 accepted', 'ok'); $('result').textContent = 'Accepted: ' + body.eventId; $('result').className = 'ok'; }
+    else { cell(tr, r.status + ' ' + (body.error ?? ''), 'err'); $('result').textContent = 'Failed: ' + (body.error ?? r.status); $('result').className = 'err'; }
+  } catch (e) {
+    cell(tr, '—'); cell(tr, '—', 'num'); cell(tr, '—', 'num'); cell(tr, 'network error', 'err');
+    $('result').textContent = 'Could not reach the demo server: ' + e.message; $('result').className = 'err';
+  } finally {
+    $('history').prepend(tr);
+    $('send').disabled = false;
+  }
+});
+</script>
+</body>
+</html>

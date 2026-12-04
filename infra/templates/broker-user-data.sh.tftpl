@@ -44,6 +44,11 @@ umask 022
 #    (observed 2026-12-04: "POST Violation [022] ... nofile 524288 is required"). Management and SMF ports bound to
 #    localhost only; reach them through SSM port forwarding. TLS messaging port is
 #    opened in M4 for the publisher Lambda only.
+# Private IP (IMDSv2) for the REST messaging port: reachable only inside the VPC and only from the
+# publisher Lambda security group (D-015). Plain HTTP inside the VPC; TLS deferred.
+TOKEN=$(curl -s -X PUT http://169.254.169.254/latest/api/token -H "X-aws-ec2-metadata-token-ttl-seconds: 60")
+PRIV_IP=$(curl -s -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/local-ipv4)
+
 retry docker pull "$IMAGE"
 docker rm -f solace >/dev/null 2>&1 || true
 docker run -d --name solace --restart unless-stopped \
@@ -54,6 +59,8 @@ docker run -d --name solace --restart unless-stopped \
   -p 127.0.0.1:8080:8080 \
   -p 127.0.0.1:1943:1943 \
   -p 127.0.0.1:55555:55555 \
+  -p 127.0.0.1:8008:8008 \
+  -p "$PRIV_IP:9000:9000" \
   --log-driver awslogs \
   --log-opt awslogs-region="$REGION" \
   --log-opt awslogs-group="$LOG_GROUP" \

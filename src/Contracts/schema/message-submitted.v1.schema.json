@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:solace-playground:demo.message.submitted:v1",
+  "title": "demo.message.submitted v1",
+  "description": "Published to Solace topic demo/message/submitted/v1. Synthetic data only; no secrets or personal data.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["eventId", "eventType", "schemaVersion", "correlationId", "occurredAt", "data"],
+  "properties": {
+    "eventId": { "type": "string", "format": "uuid", "description": "Business deduplication key, preserved across every hop." },
+    "eventType": { "const": "demo.message.submitted" },
+    "schemaVersion": { "const": 1 },
+    "correlationId": { "type": "string", "format": "uuid" },
+    "occurredAt": { "type": "string", "format": "date-time", "pattern": "Z$", "description": "UTC timestamp." },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text"],
+      "properties": {
+        "text": { "type": "string", "minLength": 1, "maxLength": 1000, "pattern": "\\S", "description": "Nonblank, up to 1000 characters." }
+      }
+    }
+  }
+}

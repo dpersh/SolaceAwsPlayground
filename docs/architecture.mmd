@@ -1,0 +1,18 @@
+flowchart LR
+    A[Publisher page] -->|POST /messages| G[Demo HTTP API]
+    G --> P[Publisher Lambda dotnet10, private subnet]
+    P -->|Guaranteed publish, TLS| T[Topic demo/message/submitted/v1]
+    subgraph B[Solace Standard on EC2 m7i-flex.large, public subnet + EIP]
+        T --> Q[demo.processing.v1]
+        T --> AQ[demo.audit.v1]
+        Q --> R[RDP]
+        Q -. max-redelivery .-> DMQ[Solace DMQ]
+    end
+    R -->|HTTPS POST + auth header, from EIP| I[Ingress REST API]
+    I -->|SQS SendMessage service integration| S[SQS standard]
+    S -->|ESM batch 5, max conc 2| C[Consumer Lambda]
+    S -. maxReceiveCount 5 .-> DLQ[SQS DLQ]
+    C -->|conditional PutItem| D[(DynamoDB)]
+    O[Observer page] -->|GET /messages| G
+    G --> L[Query Lambda]
+    L --> D

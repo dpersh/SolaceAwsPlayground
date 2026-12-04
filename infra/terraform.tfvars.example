@@ -1,0 +1,8 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+expected_account_id = "123456789012"
+expected_region     = "us-east-2"
+region              = "us-east-2"
+
+# Budget alert email; leave empty to skip creating the budget.
+budget_alert_email = ""
+# monthly_budget_usd = 20

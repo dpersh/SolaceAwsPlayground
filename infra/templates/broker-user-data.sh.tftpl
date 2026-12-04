@@ -1,0 +1,66 @@
+#!/bin/bash
+# Solace broker bootstrap (Amazon Linux 2023). Rendered by Terraform; contains no secrets.
+set -euo pipefail
+exec > >(tee -a /var/log/solace-bootstrap.log) 2>&1
+echo "bootstrap start $(date -u +%FT%TZ)"
+
+REGION="${region}"
+SPOOL_DEV="${spool_device}"
+SECRET_ARN="${admin_secret_arn}"
+LOG_GROUP="${log_group}"
+IMAGE="${solace_image}"
+SOLACE_UID=1000001
+
+retry() { local n=0; until "$@"; do n=$((n+1)); [ "$n" -ge 10 ] && return 1; sleep 15; done; }
+
+# 1. Persistent spool volume (attached by Terraform after instance creation).
+for i in $(seq 1 60); do [ -e "$SPOOL_DEV" ] && break; sleep 5; done
+[ -e "$SPOOL_DEV" ] || { echo "ERROR: spool volume not attached"; exit 1; }
+if ! blkid "$SPOOL_DEV" >/dev/null 2>&1; then
+  echo "formatting new spool volume"
+  mkfs.xfs "$SPOOL_DEV"
+fi
+mkdir -p /var/lib/solace
+UUID=$(blkid -s UUID -o value "$SPOOL_DEV")
+grep -q "$UUID" /etc/fstab || echo "UUID=$UUID /var/lib/solace xfs defaults,nofail 0 2" >> /etc/fstab
+mount -a
+chown "$SOLACE_UID":0 /var/lib/solace
+chmod 0750 /var/lib/solace
+
+# 2. Docker.
+retry dnf install -y docker
+systemctl enable --now docker
+
+# 3. Admin password from Secrets Manager -> root-only file read by the container user.
+install -d -m 0700 /etc/solace
+umask 077
+retry aws secretsmanager get-secret-value --region "$REGION" --secret-id "$SECRET_ARN" \
+  --query SecretString --output text > /etc/solace/admin_password
+chown "$SOLACE_UID":0 /etc/solace/admin_password
+chmod 0400 /etc/solace/admin_password
+umask 022
+
+# 4. Solace PubSub+ Standard (pinned by digest). 10.26 POST requires hard nofile >= 524288
+#    (observed 2026-12-04: "POST Violation [022] ... nofile 524288 is required"). Management and SMF ports bound to
+#    localhost only; reach them through SSM port forwarding. TLS messaging port is
+#    opened in M4 for the publisher Lambda only.
+retry docker pull "$IMAGE"
+docker rm -f solace >/dev/null 2>&1 || true
+docker run -d --name solace --restart unless-stopped \
+  --shm-size=1g \
+  --ulimit core=-1 --ulimit nofile=2448:524288 \
+  -v /var/lib/solace:/var/lib/solace \
+  -v /etc/solace/admin_password:/run/secrets/admin_password:ro \
+  -p 127.0.0.1:8080:8080 \
+  -p 127.0.0.1:1943:1943 \
+  -p 127.0.0.1:55555:55555 \
+  --log-driver awslogs \
+  --log-opt awslogs-region="$REGION" \
+  --log-opt awslogs-group="$LOG_GROUP" \
+  --log-opt tag="solace-{{.ID}}" \
+  --env username_admin_globalaccesslevel=admin \
+  --env username_admin_passwordfilepath=/run/secrets/admin_password \
+  --env system_scaling_maxconnectioncount=100 \
+  "$IMAGE"
+
+echo "bootstrap done $(date -u +%FT%TZ)"

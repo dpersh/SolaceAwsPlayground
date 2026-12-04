@@ -38,6 +38,12 @@ Source: https://docs.aws.amazon.com/lambda/latest/dg/lambda-runtimes.html
 - **What this means:** every `.micro`/`.small` type is too small. `c7i-flex.large` (4 GiB) only works with swap and leaves no headroom. **`m7i-flex.large` (8 GiB) is the only comfortable Free-plan fit.**
 - *Unverified:* the exact image tag to pin (`solace/solace-pubsub-standard`) and its architecture (assume x86_64). Pin the tag at the start of M1.
 
+## Solace broker on EC2 — observed (M1, 2026-12-04)
+
+- **Image 10.26.0.9280 requires a hard `nofile` limit ≥ 524288.** With `--ulimit nofile=2448:6592` the container restart-looped (14 restarts) on `POST Violation [022]: Required system resource missing, Hard resource limit nofile 524288 is required, 6592 detected`. `--ulimit nofile=2448:524288` fixed it. The template is updated.
+- `username_admin_passwordfilepath=/run/secrets/admin_password` **works**: SEMP v2 returned 401 without credentials and 200 for `admin` with the password from the file.
+- On m7i-flex.large the broker reports platform VMR 10.26.0.9280, VPN `default` up, max spool 1500 MB, and about 7 GiB of memory still available.
+
 ## Solace RDP — verified (docs)
 
 Sources: https://docs.solace.com/Services/Managing-RDPs.htm, and the SEMP v2 `authenticationScheme` enum at https://solacelabs.github.io/solace-tools-typescript/tsdocs/enums/SempV2_Config_OpenAPI_Node.MsgVpnRestDeliveryPointRestConsumer.authenticationScheme.html

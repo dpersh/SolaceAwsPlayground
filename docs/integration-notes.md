@@ -44,6 +44,14 @@ Source: https://docs.aws.amazon.com/lambda/latest/dg/lambda-runtimes.html
 - `username_admin_passwordfilepath=/run/secrets/admin_password` **works**: SEMP v2 returned 401 without credentials and 200 for `admin` with the password from the file.
 - On m7i-flex.large the broker reports platform VMR 10.26.0.9280, VPN `default` up, max spool 1500 MB, and about 7 GiB of memory still available.
 
+## Solace guaranteed messaging — observed (M1, 2026-12-04)
+
+- REST messaging (container port 9000, `POST /TOPIC/<topic>`, HTTP basic as a client username): `Solace-Delivery-Mode: persistent` returned 200 and the message was spooled to every subscribed queue. `Solace-DMQ-Eligible: true` set `dmqEligible=True`.
+- Auth and ACL failures on REST return **403** (including bad or missing credentials), with an XML `solace-error-response` body.
+- The default DMQ name is `#DEAD_MSG_QUEUE`.
+- After a broker restart, SEMP answers before the spool is loaded. Use `/health-check/guaranteed-active` (port 5550) for readiness. It took about 40 s after an EC2 reboot.
+- The SEMP spec at `/SEMP/v2/config/spec` is the authoritative attribute reference for the running version. `configure_vpn.py` validates against it.
+
 ## Solace RDP — verified (docs)
 
 Sources: https://docs.solace.com/Services/Managing-RDPs.htm, and the SEMP v2 `authenticationScheme` enum at https://solacelabs.github.io/solace-tools-typescript/tsdocs/enums/SempV2_Config_OpenAPI_Node.MsgVpnRestDeliveryPointRestConsumer.authenticationScheme.html

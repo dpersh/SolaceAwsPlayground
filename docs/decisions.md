@@ -28,5 +28,14 @@ The publisher Lambda runs in a private subnet with no route to AWS APIs.
 ## D-006 Bridge = Solace RDP → API Gateway REST → SQS service integration — ACCEPTED (from PLAN.md)
 Fallback is an ingress Lambda, only if M2 shows the service integration can't keep the 2xx-only-after-SendMessage behavior.
 
+## D-008 Use VPN "default" with locked-down auth — ACCEPTED 2026-12-04
+Standard edition allows only one configurable VPN, so the playground uses `default`. Basic auth is set to `internal`, the `default` client user is disabled, and there are dedicated users `pg-publisher` (publish to `demo/message/submitted/v1` only) and `pg-tester` (`demo/>`). Clients can't create endpoints.
+
+## D-009 Queue discard behavior: protect processing, audit best-effort — ACCEPTED 2026-12-04
+Both queues subscribe to one topic, so a rejection from either fails the publish. `demo.processing.v1` NACKs the publisher when it can't accept a message (`rejectMsgToSenderOnDiscardBehavior: always`), so there's no silent loss. `demo.audit.v1` never NACKs (`never`), because otherwise a full audit queue would block or duplicate the processing flow. Trade-off: audit copies can be dropped when the queue is full or past TTL. Raise this with the client.
+
+## D-010 Publishers must mark messages DMQ-eligible — ACCEPTED 2026-12-04
+DMQ eligibility is a per-message attribute set by the publisher (REST header `Solace-DMQ-Eligible: true`, verified). Messages without it are discarded, not dead-lettered, when they exceed max redelivery. The M4 .NET publisher must set it, and the client's publishers need the same check.
+
 ## D-007 Repository under version control — ACCEPTED 2026-12-03
 `git init -b main` was run in `Solace-Test/`; no commits yet. Checked with `git check-ignore` that `*.tfstate`, `*.tfvars`, `.env` and `bin/` are ignored and that `*.tfvars.example` is still tracked.

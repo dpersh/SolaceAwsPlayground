@@ -24,9 +24,12 @@ resource "aws_iam_role_policy_attachment" "broker_ssm" {
 # Least privilege: read only the broker admin secret; write only to the broker log group.
 data "aws_iam_policy_document" "broker_runtime" {
   statement {
-    sid       = "ReadBrokerAdminSecret"
-    actions   = ["secretsmanager:GetSecretValue"]
-    resources = [aws_secretsmanager_secret.broker_admin.arn]
+    sid     = "ReadBrokerSecrets"
+    actions = ["secretsmanager:GetSecretValue"]
+    resources = concat(
+      [aws_secretsmanager_secret.broker_admin.arn],
+      [for s in aws_secretsmanager_secret.broker_client : s.arn],
+    )
   }
   statement {
     sid       = "WriteBrokerLogs"

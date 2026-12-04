@@ -85,8 +85,8 @@ Open **Try Me!** and fill in **both** the Publisher and Subscriber panels:
 |---|---|
 | Broker URL | `ws://localhost:8008` |
 | Message VPN | `default` |
-| Client Username | `default` |
-| Password | *(leave empty)* |
+| Client Username | `pg-tester` (after M1 broker config). Before that: `default` |
+| Password | Before M1 config: leave empty. After: copy it with `aws secretsmanager get-secret-value --region us-east-2 --secret-id solace-playground/broker/client/tester --query SecretString --output text \| Set-Clipboard` |
 
 1. **Connect** both panels.
 2. Subscriber: add the topic subscription `demo/message/submitted/v1`, then **Subscribe**.
@@ -94,7 +94,7 @@ Open **Try Me!** and fill in **both** the Publisher and Subscriber panels:
 
 Notes:
 - Try Me! sends **direct** (non-persistent) messages by default. They only reach subscribers connected at that moment and are never stored. Guaranteed messaging through queues is configured in M1 (`demo.processing.v1`, `demo.audit.v1`).
-- The empty password works because the `default` VPN currently uses authentication type `none`. **This will change** when M1 locks down the VPN. After that, use the client username and password created then.
+- Before M1 config, the `default` VPN uses authentication type `none`, so any credentials work. `broker/configure_vpn.py` switches it to `internal` and disables the `default` user. From then on, Try Me! needs `pg-tester` (allowed topics: `demo/>`).
 - Solace Standard edition allows only **one** configurable message VPN (`default`) and caps ingress at 10,000 msg/s.
 
 ## 7. Shut down

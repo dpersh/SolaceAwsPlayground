@@ -48,7 +48,28 @@
   - SEMP returns 401 without auth and 200 for admin; VPN `default` up; max spool 1500 MB.
 - [x] **Spool persisted across instance replacement:** no reformat happened, and the broker DB history continued from the earlier instance (db.0000000d before, db.00000015 after).
 - [x] `terraform plan -detailed-exitcode` after apply: **No changes** (exit 0), so there is no drift.
-- [ ] Next M1 step: create the message VPN objects through SEMP (publisher/consumer client users, ACL profile, `demo.processing.v1`, `demo.audit.v1`, DMQ with DMQ-eligibility, quotas and TTL), publish a guaranteed test event with broker tooling, check both queues, then restart the container and the instance to show messages persist.
+- [x] Written, not yet run (broker stopped): `broker/configure_vpn.py`, an idempotent SEMP config. It checks every attribute against the broker's own `/SEMP/v2/config/spec` first. `broker/m1_verify.py` does publish, list, config and purge. `scripts/broker-run.ps1` runs either one on the host through SSM. `py_compile` and the PowerShell parse both pass.
+- [x] Terraform for the client credentials (`pg-publisher`, `pg-tester` secrets, IAM read): plan saved as `infra/m1-clients.tfplan`, 6 add, 1 in-place change (IAM policy), 0 destroy. **Waiting for approval.**
+- Design decision: the processing queue NACKs the publisher when full (`reject…: always`); the audit queue never does, because a full audit queue would otherwise block or duplicate processing.
+- Assumptions to prove in the verification run (Solace doc pages could not be fetched): REST messaging on port 9000 with `Solace-Delivery-Mode: persistent` returns 200 only after spooling, and `Solace-DMQ-Eligible: true` marks the message eligible.
+### M1 broker configuration and evidence (2026-12-04) — COMPLETE
+
+- [x] Credentials plan applied: 6 added, 1 changed (IAM). Secrets `solace-playground/broker/client/{publisher,tester}`.
+- [x] `configure_vpn.py` dry run: spec check against SEMP 10.26.0.9280 found 61 attributes, 0 problems. Applied: 13 created, 2 updated. A re-run first exposed a bug: composite topic-exception keys were URL-encoded including the comma. After the fix, a re-run gives 0 failures, with existing objects `ok`/`updated`, so the script is idempotent.
+- [x] Resulting config:
+  - VPN auth `internal`; `default` user disabled; users `pg-publisher` and `pg-tester` (client profile `pg-guaranteed`).
+  - `demo.processing.v1`: 500 MB, maxRedelivery 10, DMQ `demo.dmq.v1`, reject-to-sender `always`.
+  - `demo.audit.v1`: 200 MB, TTL 7 d, reject `never`, DMQ `#DEAD_MSG_QUEUE` (doesn't exist, so expired audit copies are dropped).
+  - `demo.dmq.v1`: 100 MB.
+- [x] **Fan-out:** one REST persistent publish (`eventId e34f723a-…`) returned HTTP 200. The same msgId 1 was spooled in **both** processing and audit, `dmqEligible=True`; DMQ empty.
+- [x] **Security:** anonymous, the disabled `default` user, and a wrong password all got **403** (Solace REST uses 403, not 401, for auth failures). Out-of-ACL topics for `pg-tester` and `pg-publisher` got 403 "Publish ACL Denied". Queue counts were unchanged.
+- [x] **Persistence across container restart:** the message was still present (msgId 1, spooled 04:42:47Z). Note: the first list right after restart showed 0 while the VPN counters already showed 1 message. SEMP answers before guaranteed messaging is active, so readiness must use `/health-check/guaranteed-active` (port 5550). `m1_verify.py list` now warns about this.
+- [x] **Persistence across instance reboot:** guaranteed-active came up about 40 s after boot, the spool volume was remounted, and the same message was in both queues.
+- [x] Test messages purged (both queues 0). Broker stopped.
+- Assumptions now **proven**: REST `Solace-Delivery-Mode: persistent` → 200 with the message spooled; `Solace-DMQ-Eligible: true` → `dmqEligible=True`; default DMQ name `#DEAD_MSG_QUEUE`.
+- Not covered in M1: a real SMF/.NET guaranteed publisher (M4), RDP and DMQ redrive behavior (M2).
+
+- [x] M1 message VPN objects created through SEMP (publisher/consumer client users, ACL profile, `demo.processing.v1`, `demo.audit.v1`, DMQ with DMQ-eligibility, quotas and TTL), publish a guaranteed test event with broker tooling, check both queues, then restart the container and the instance to show messages persist.
 - [ ] After apply: check bootstrap and SSM access, create the VPN, queues, ACLs and DMQ through SEMP, publish a guaranteed test event, and check that it survives a restart.
 
 **Security finding (2026-12-04):** the broker's out-of-the-box `default` VPN has `authenticationBasicType: none`, so any username and password is accepted, and the `default` client username is enabled. This is only reachable through SSM today, but the M1 SEMP configuration must switch on internal basic auth and disable or restrict the `default` user before any port is opened (M4).

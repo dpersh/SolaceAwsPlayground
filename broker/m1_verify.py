@@ -6,6 +6,10 @@
   list                 per-queue spooled messages: msgId, spooled time, dmqEligible, redeliveries
   config               configured queues / client usernames / VPN auth (no secrets)
   purge QUEUE|all      delete spooled messages from a queue (test cleanup)
+  publish-special      M2 encoding test: one event whose text has Unicode, & + = % quotes, newlines
+  rdp                  M2: RDP / REST consumer state and delivery counters (SEMP monitor)
+  probe-ingress HOST PATH   M2: call the ingress API from the broker IP without a key and with a
+                       wrong key (both must be 403; nothing may reach SQS)
 
 Assumptions this tool exists to PROVE (Solace docs could not be fetched at M1 time):
   - REST messaging listens on container port 9000, POST /TOPIC/<topic> publishes.
@@ -120,8 +124,53 @@ def purge(target):
         print(f"{q}: deleted {len(ids)} message(s)")
 
 
+SPECIAL_TEXT = "Ünïcödé ✓ 日本語 🚀 | a & b + c = 100% | \"quoted\" 'single' <tag> \\ back | line1\nline2\r\nline3"
+
+
+def rdp():
+    _, d = semp("GET", f"/msgVpns/{VPN}/restDeliveryPoints/pg-ingress")
+    r = d.get("data", {})
+    print("rdp:", {k: r.get(k) for k in ("restDeliveryPointName", "enabled", "up", "lastFailureReason", "lastFailureTime")})
+    _, d = semp("GET", f"/msgVpns/{VPN}/restDeliveryPoints/pg-ingress/restConsumers/apigw")
+    c = d.get("data", {})
+    keys = [k for k in sorted(c) if any(s in k.lower() for s in
+            ("up", "enabled", "remote", "fail", "status", "http", "msg", "request", "response", "connection"))]
+    for k in keys:
+        if "password" not in k.lower() and "headervalue" not in k.lower():
+            print(f"   {k} = {c[k]}")
+    _, d = semp("GET", f"/msgVpns/{VPN}/restDeliveryPoints/pg-ingress/queueBindings")
+    for b in d.get("data", []):
+        print("binding:", {k: b.get(k) for k in ("queueBindingName", "postRequestTarget", "up", "lastFailureReason")})
+
+
+def probe_ingress(host, path):
+    url = f"https://{host}{path}"
+    body = json.dumps({"probe": True}).encode()
+    for label, key in (("no key", None), ("wrong key", "x" * 40)):
+        h = {"Content-Type": "application/json"}
+        if key:
+            h["x-api-key"] = key
+        req = urllib.request.Request(url, data=body, method="POST", headers=h)
+        try:
+            with urllib.request.urlopen(req, timeout=15) as r:
+                code, raw = r.status, r.read()
+        except urllib.error.HTTPError as e:
+            code, raw = e.code, e.read()
+        print(f"probe {label:9} -> HTTP {code} {raw.decode(errors='replace')[:120]}")
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "list"
+    if cmd == "publish-special":
+        publish(1, SPECIAL_TEXT)
+        print("expected text (repr):", repr(SPECIAL_TEXT + " #1"))
+        sys.exit(0)
+    if cmd == "rdp":
+        rdp()
+        sys.exit(0)
+    if cmd == "probe-ingress":
+        probe_ingress(sys.argv[2], sys.argv[3])
+        sys.exit(0)
     if cmd == "publish":
         publish(int(sys.argv[2]) if len(sys.argv) > 2 else 1, *(sys.argv[3:4]))
     elif cmd == "list":

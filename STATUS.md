@@ -78,6 +78,55 @@
 
 **M1 open items:** no budget email yet (budget not in plan). Session Manager plugin not installed (needed for `tunnel`). Not yet confirmed on a running broker: the `username_admin_passwordfilepath` config key.
 
+## M2 — Solace → SQS (planned 2026-12-04, not applied)
+
+- [x] Terraform written: `infra/queues.tf` and `infra/ingress.tf`.
+  - SQS: events queue plus DLQ (maxReceiveCount 5), SSE-SQS, TLS-only policy.
+  - REST API `POST /v1/events` → SQS SendMessage, with API key, broker-EIP-only resource policy, throttling 20/40 and access logs.
+  - 200 only when a MessageId comes back, otherwise 502. `ingress_force_failure` switch.
+- [x] RDP config added to `broker/configure_vpn.py` (`--rdp-host/--rdp-path/--rdp-enabled`). New `m1_verify.py` subcommands: `publish-special`, `rdp`, `probe-ingress`.
+- [x] `terraform validate` OK. Plan saved as `infra/m2.tfplan`: **30 add, 1 in-place change (broker IAM policy), 0 destroy**. I checked that no API Gateway CloudWatch role or REST API existed before.
+- [x] M2 plan applied on 2026-12-04: 30 added, 1 changed. Ingress `whgdtu1n0l…/v1/v1/events`.
+- [x] RDP configured; spec check 78 attributes, 0 problems. **TLS works:** the consumer was up with 3/3 connections, and the broker's standard CA list trusts the API Gateway certificate.
+- [x] Finding: the queue binding stayed down with "Permission Not Allowed" while `demo.processing.v1` had owner `pg-tester` and permission `no-access`. Fix: owner `#rdp/pg-ingress`. After that, binding up.
+- [x] **Accidental bridge-failure test:** two events published (normal plus special-character), both HTTP 200 from Solace. RDP counters: **22 POSTs, 22 error responses, 0 successes**, i.e. each message got 11 attempts (1 + maxRedelivery 10). **Both messages landed in `demo.dmq.v1`, not lost.** Audit kept its own copies. SQS got 0 messages, so there was no false 200.
+- [x] Cause: API Gateway returned 500 because it couldn't assume the integration role (`aws:SourceAccount` trust condition; D-013). Direct probes from the broker IP: JSON, text, no type, and JSON+charset all gave 500; `octet-stream` gave 415, so routing and auth were fine.
+- [x] Trust fix applied (1 add, 3 change, 1 destroy).
+
+### M2 test evidence (2026-12-04, after the trust fix) — Solace→SQS hop PROVEN
+
+| Test | Evidence |
+|---|---|
+| Happy path | `c0ff4045…` published → RDP success → SQS `008dc91c…`, same eventId; processing queue drained to 0 |
+| Fan-out | The audit queue kept an independent copy of every event; processing drained |
+| Encoding | `e298a416…`: Unicode, emoji, CJK, `& + = %`, quotes, backslash, LF/CRLF → `special_text_exact: true` (339 bytes) |
+| Latency | Spooled 07:32:52 → SQS 07:32:53.55 (about 1–2 s per hop) |
+| Replay (Solace DMQ) | SEMP `copyMsgFromQueue` from DMQ to processing, then delete. `ac73d6ea…` and `cea39bed…` arrived with **original eventId/occurredAt** (07:16) at 07:33:48 |
+| Unauthorized | Broker IP + no key → 403; broker IP + wrong key → 403; operator IP (not allowlisted) + **correct** key → 403; SQS count unchanged |
+| Bridge failure | `ingress_force_failure=true`: TestInvokeMethod shows SQS `NonExistentQueue` → **502 `sqs_rejected`** (no false 200). Published `2cb1bc3d…`: **11 attempts in ~10 s** (bursts of 3), then moved to DMQ |
+| Recovery | Fault switched off → replayed from DMQ → RDP +1 ok, event in SQS (`ad4f6afe…`) |
+| Solace backlog | RDP disabled: 3 events accumulated in processing, send counter frozen (39). Re-enabled: drained in <10 s, +3 ok, 0 err |
+| No duplicates | SQS ended with 9 distinct eventIds for 9 accepted events; SQS DLQ 0 |
+| Cleanup | Solace audit purged (9), SQS purged, GUI tunnel closed, broker stopped |
+
+**Findings**
+1. **Retry window is about 10 s** with `maxRedeliveryCount: 10` and no redelivery delay: any ingress outage longer than that dead-letters messages (no loss, but manual replay). The broker supports `redeliveryDelay*` backoff, `maxRedeliveryCount 0` (forever) and `rejectedStatusCodeList` (decision proposal D-014).
+2. **API Gateway deployment propagation lag:** 13 s after switching the stage, the old deployment still served (the test event reached the real queue). Allow propagation time in tests and rollbacks.
+3. RDP queue needs owner or permission for `#rdp/<name>` ("Permission Not Allowed" otherwise).
+4. The DMQ clears `dmqEligible` on dead-lettered messages, so there are no DMQ loops.
+5. Solace's standard CA list trusts the API Gateway certificate; TLS name validation is on.
+6. **Open:** the API Gateway access log stays empty even after the logging-role trust fix. Investigate in M3 (account-level role setting may need re-applying). Not blocking: RDP counters and SQS are the evidence.
+7. Tooling: the PS 5.1 runner hung on non-ASCII output (fixed: text-mode queries).
+
+- [x] Test sequence after the fix:
+  1. Configure the RDP.
+  2. Happy path with the consumer absent: Solace drains, SQS holds matching JSON, audit keeps its copy.
+  3. Encoding test.
+  4. Unauthorized: no key or wrong key from the broker IP, and the right key from a non-allowlisted IP. All must be 403 with no SQS write.
+  5. Forced 502: Solace retains and retries; restore and confirm delivery.
+  6. RDP disabled: backlog builds; re-enable and confirm it drains.
+  7. Purge and stop.
+
 ## Next steps
 
 Once the decisions above are made: write the M1 Terraform (VPC, subnets, SG, EC2 broker with EBS spool, EIP, SSM role, budget alert, account/Region guard). Then run `terraform plan` and present it for approval. **Nothing gets applied before approval.**

@@ -8,6 +8,8 @@ Runs ON the broker host (via SSM Run Command, as root). Python 3.9 stdlib only.
 - Client passwords come from Secrets Manager on the instance; they are never printed.
 
 Usage:  python3 configure_vpn.py [--dry-run]
+          [--rdp-host HOST --rdp-path PATH]   # M2: also configure the RDP to the ingress API
+          [--rdp-enabled true|false]          # M2 tests: pause/resume RDP delivery
 Env:    AWS_REGION (default us-east-2), PREFIX (default solace-playground)
 """
 import base64
@@ -24,6 +26,15 @@ PREFIX = os.environ.get("PREFIX", "solace-playground")
 VPN = "default"
 SEMP = "http://127.0.0.1:8080/SEMP/v2/config"
 DRY_RUN = "--dry-run" in sys.argv
+
+
+def arg(name, default=None):
+    return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
+
+
+RDP_HOST, RDP_PATH = arg("--rdp-host"), arg("--rdp-path")
+RDP_ENABLED = arg("--rdp-enabled", "true").lower() == "true"
+RDP = "pg-ingress"
 
 TOPIC = "demo/message/submitted/v1"
 Q_PROC, Q_AUDIT, Q_DMQ = "demo.processing.v1", "demo.audit.v1", "demo.dmq.v1"
@@ -115,8 +126,10 @@ def desired():
             "maxMsgSpoolUsage": 100, "ingressEnabled": True, "egressEnabled": True,
         }, "upsert"),
         # Processing queue: protected path. Full/disabled -> NACK the publisher (no silent drop).
+        # Owner is the RDP's internal client "#rdp/<name>": with owner pg-tester + no-access the
+        # queue binding stayed down with "Permission Not Allowed" (observed M2). Only the bridge consumes.
         ("MsgVpnQueue", f"{V}/queues", Q_PROC, {
-            "queueName": Q_PROC, "accessType": "exclusive", "owner": "pg-tester", "permission": "no-access",
+            "queueName": Q_PROC, "accessType": "exclusive", "owner": f"#rdp/{RDP}", "permission": "no-access",
             "maxMsgSpoolUsage": 500, "maxRedeliveryCount": 10, "deadMsgQueue": Q_DMQ,
             "respectTtlEnabled": False, "rejectMsgToSenderOnDiscardBehavior": "always",
             "ingressEnabled": True, "egressEnabled": True,
@@ -133,6 +146,35 @@ def desired():
     for q in (Q_PROC, Q_AUDIT):
         objs.append(("MsgVpnQueueSubscription", f"{V}/queues/{enc(q)}/subscriptions", TOPIC,
                      {"subscriptionTopic": TOPIC}, "ensure"))
+
+    # --- M2: REST Delivery Point -> ingress REST API (only the processing queue is bound) ----
+    if RDP_HOST:
+        if not RDP_PATH:
+            sys.exit("ERROR: --rdp-path is required with --rdp-host")
+        api_key = subprocess.check_output(
+            ["aws", "secretsmanager", "get-secret-value", "--region", REGION, "--secret-id",
+             f"{PREFIX}/ingress/api-key", "--query", "SecretString", "--output", "text"], text=True).strip()
+        R = f"{V}/restDeliveryPoints"
+        objs += [
+            ("MsgVpnRestDeliveryPoint", R, RDP, {
+                "restDeliveryPointName": RDP, "clientProfileName": "pg-guaranteed", "enabled": RDP_ENABLED,
+            }, "upsert"),
+            ("MsgVpnRestDeliveryPointRestConsumer", f"{R}/{RDP}/restConsumers", "apigw", {
+                "restConsumerName": "apigw",
+                "remoteHost": RDP_HOST, "remotePort": 443, "tlsEnabled": True,
+                "authenticationScheme": "http-header",
+                "authenticationHttpHeaderName": "x-api-key",
+                "authenticationHttpHeaderValue": api_key,
+                "httpMethod": "post",
+                "outgoingConnectionCount": 3,
+                "maxPostWaitTime": 30,
+                "retryDelay": 3,
+                "enabled": True,
+            }, "upsert"),
+            ("MsgVpnRestDeliveryPointQueueBinding", f"{R}/{RDP}/queueBindings", Q_PROC, {
+                "queueBindingName": Q_PROC, "postRequestTarget": RDP_PATH,
+            }, "upsert"),
+        ]
     return objs
 
 
@@ -160,7 +202,7 @@ def validate(objs):
 
 # --- apply -------------------------------------------------------------------
 def redact(p):
-    return {k: ("***" if k == "password" else v) for k, v in p.items()}
+    return {k: ("***" if k in ("password", "authenticationHttpHeaderValue") else v) for k, v in p.items()}
 
 
 def apply(objs):

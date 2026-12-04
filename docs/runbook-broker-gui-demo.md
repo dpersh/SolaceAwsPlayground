@@ -28,9 +28,11 @@ Open a **new** PowerShell window after any install so PATH picks it up.
 
 Run everything from the repo root (`Solace-Test`).
 
+> **Every window needs the instance ID.** Steps 3 and 4 run in their own windows, so their commands look the ID up inline with `(terraform -chdir=infra output -raw broker_instance_id)` and need no earlier step. Other commands use `$id` from step 1. If you see `argument --target: expected one argument` or `--instance-ids: expected at least one argument`, `$id` is empty in that window. Run step 1 there.
+
 ## 1. Look up the broker instance ID
 
-The ID changes if Terraform replaces the instance, so always read it from Terraform:
+The ID changes if Terraform replaces the instance, so always read it from Terraform. It must print an ID like `i-0abc…`. If it prints nothing or "terraform is not recognized", fix that first (see prerequisites).
 
 ```powershell
 $id = terraform -chdir=infra output -raw broker_instance_id; $id
@@ -49,23 +51,25 @@ Allow about 2 minutes after "running" for the Solace container to finish startin
 
 ## 3. Open tunnel 1: Broker Manager (port 8080)
 
-In a dedicated PowerShell window or tab, and leave it open:
+In a dedicated PowerShell window or tab at the repo root, and leave it open. The command is self-contained:
 
 ```powershell
-aws ssm start-session --region us-east-2 --target $id --document-name AWS-StartPortForwardingSession --parameters 'portNumber=8080,localPortNumber=8080'
+aws ssm start-session --region us-east-2 --target (terraform -chdir=infra output -raw broker_instance_id) --document-name AWS-StartPortForwardingSession --parameters 'portNumber=8080,localPortNumber=8080'
 ```
 
-Wait for `Waiting for connections...`. A new window won't have `$id`, so repeat step 1 there first.
+Wait for `Waiting for connections...`.
 
 ## 4. Open tunnel 2: WebSocket messaging for Try Me! (port 8008)
 
 Port 8008 isn't published by the container, so this tunnel goes to the container's internal IP. That's usually `172.17.0.2`, but it can change after a restart. [Check it](#troubleshooting) if this tunnel connects but Try Me! doesn't.
 
-In a second window or tab, and leave it open:
+In a second window or tab at the repo root, and leave it open. Also self-contained:
 
 ```powershell
-aws ssm start-session --region us-east-2 --target $id --document-name AWS-StartPortForwardingSessionToRemoteHost --parameters 'host=172.17.0.2,portNumber=8008,localPortNumber=8008'
+aws ssm start-session --region us-east-2 --target (terraform -chdir=infra output -raw broker_instance_id) --document-name AWS-StartPortForwardingSessionToRemoteHost --parameters 'host=172.17.0.2,portNumber=8008,localPortNumber=8008'
 ```
+
+Skip this tunnel if you only want to **watch** the broker. Broker Manager (tunnel 1) is enough for that.
 
 ## 5. Sign in to Broker Manager
 
@@ -89,8 +93,24 @@ Open **Try Me!** and fill in **both** the Publisher and Subscriber panels:
 | Password | Before M1 config: leave empty. After: copy it with `aws secretsmanager get-secret-value --region us-east-2 --secret-id solace-playground/broker/client/tester --query SecretString --output text \| Set-Clipboard` |
 
 1. **Connect** both panels.
-2. Subscriber: add the topic subscription `demo/message/submitted/v1`, then **Subscribe**.
+2. Subscriber: add the topic subscription `demo/tryme`, then **Subscribe**.
 3. Publisher: set the same topic, type a message, then **Publish**. It appears in the Subscriber panel.
+
+> **Since M2, don't use Try Me! with `demo/message/submitted/v1`.** Queues `demo.processing.v1` and `demo.audit.v1` subscribe to it, so a Try Me! message would be spooled, forwarded by the RDP to API Gateway, and land in SQS (and later DynamoDB) as a non-schema event. Use `demo/tryme` or any other `demo/...` topic.
+
+## 6b. Watch the pipeline live in Broker Manager
+
+With tunnel 1 open and signed in, under **Message VPNs → default**:
+
+| Page | What you see |
+|---|---|
+| **Queues** → `demo.processing.v1` | Messages waiting for the RDP. Should drain to 0 seconds after a publish while the ingress is healthy. **Messages / Redelivered** counters grow during a forced failure. |
+| **Queues** → `demo.audit.v1` | The independent audit copy. Grows by one per event and doesn't drain. |
+| **Queues** → `demo.dmq.v1` | Messages that used up their redeliveries (11 attempts). Should be empty when healthy. |
+| **Clients → REST** (or **REST Delivery Points**) → `pg-ingress` | RDP and REST consumer `apigw` up/down, connection count (3), requests sent, success and error responses, last failure reason. |
+| **Clients** | Connected clients, such as a Try Me! session as `pg-tester`. |
+
+Pages don't always refresh themselves. Use the refresh icon on each page.
 
 Notes:
 - Try Me! sends **direct** (non-persistent) messages by default. They only reach subscribers connected at that moment and are never stored. Guaranteed messaging through queues is configured in M1 (`demo.processing.v1`, `demo.audit.v1`).

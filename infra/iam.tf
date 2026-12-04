@@ -29,6 +29,7 @@ data "aws_iam_policy_document" "broker_runtime" {
     resources = concat(
       [aws_secretsmanager_secret.broker_admin.arn],
       [for s in aws_secretsmanager_secret.broker_client : s.arn],
+      [aws_secretsmanager_secret.ingress_api_key.arn],
     )
   }
   statement {

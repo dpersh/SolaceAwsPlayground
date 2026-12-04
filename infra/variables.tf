@@ -75,6 +75,18 @@ variable "monthly_budget_usd" {
   default     = 20
 }
 
+variable "ingress_force_failure" {
+  description = "SANDBOX FAULT INJECTION. true = ingress integration targets a non-existent queue, so every delivery returns 502. Default false."
+  type        = bool
+  default     = false
+}
+
+variable "ingress_extra_allowed_cidrs" {
+  description = "Extra public CIDRs allowed to call the ingress API besides the broker EIP (e.g. an operator IP for a test). Keep empty."
+  type        = list(string)
+  default     = []
+}
+
 variable "budget_alert_email" {
   description = "Email for budget alerts. Empty = no budget is created."
   type        = string

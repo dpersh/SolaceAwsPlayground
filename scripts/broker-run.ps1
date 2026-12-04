@@ -33,12 +33,16 @@ try {
     --parameters "file://$paramFile" --query Command.CommandId --output text
 } finally { Remove-Item $paramFile }
 
+# Plain-text queries only: on Windows PowerShell 5.1, non-ASCII script output (emoji, CJK) made the
+# CLI's JSON unparseable for ConvertFrom-Json and the poll loop never ended (observed M2).
+$deadline = (Get-Date).AddSeconds(330)
 do {
   Start-Sleep -Seconds 3
-  $inv = aws ssm get-command-invocation --region $region --command-id $cmd --instance-id $id --output json 2>$null | ConvertFrom-Json
-} while (-not $inv -or $inv.Status -in 'Pending', 'InProgress', 'Delayed')
+  $status = aws ssm get-command-invocation --region $region --command-id $cmd --instance-id $id --query Status --output text 2>$null
+} while ((-not $status -or $status -in 'Pending', 'InProgress', 'Delayed') -and (Get-Date) -lt $deadline)
 
-$inv.StandardOutputContent
-if ($inv.StandardErrorContent) { Write-Warning $inv.StandardErrorContent }
-"[$($inv.Status)] command $cmd on $id"
-if ($inv.Status -ne 'Success') { exit 1 }
+aws ssm get-command-invocation --region $region --command-id $cmd --instance-id $id --query StandardOutputContent --output text
+$err = aws ssm get-command-invocation --region $region --command-id $cmd --instance-id $id --query StandardErrorContent --output text
+if ($err -and $err -ne 'None') { Write-Warning $err }
+"[$status] command $cmd on $id"
+if ($status -ne 'Success') { exit 1 }

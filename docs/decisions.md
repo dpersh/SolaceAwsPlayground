@@ -37,5 +37,25 @@ Both queues subscribe to one topic, so a rejection from either fails the publish
 ## D-010 Publishers must mark messages DMQ-eligible — ACCEPTED 2026-12-04
 DMQ eligibility is a per-message attribute set by the publisher (REST header `Solace-DMQ-Eligible: true`, verified). Messages without it are discarded, not dead-lettered, when they exceed max redelivery. The M4 .NET publisher must set it, and the client's publishers need the same check.
 
+## D-011 API Gateway account-level CloudWatch role managed by Terraform — PROPOSED 2026-12-04
+Access logs need the Region-wide `aws_api_gateway_account` CloudWatch role. Before planning, I checked that none was set in us-east-2 and that no REST APIs existed. Terraform now owns this setting, so `terraform destroy` won't reset it; the role ARN would just become stale. Document this in the teardown steps.
+
+## D-012 Ingress mapping semantics — PROPOSED 2026-12-04
+- SQS query protocol with `MessageBody=$util.urlEncode($input.body)`. AWS's own knowledge-center example uses `$input.body` without encoding, which would corrupt `&` and `+`.
+- `passthrough_behavior = NEVER`, with templates for `application/json` and `text/plain` only. Other content types get 415. The RDP's actual Content-Type gets confirmed in M2.
+- 200 only when SQS returns a `MessageId` (checked in VTL via `responseOverride`). Every other integration outcome → **502**, so the RDP counts it as a failure and the broker keeps and retries the message.
+- No schema validation at ingress: it's a dumb, durable pipe. Malformed events are the consumer's job and end up in the SQS DLQ (poison-message test).
+- Fault injection: `ingress_force_failure=true` targets a non-existent queue. It's off by default and switched through a reviewed Terraform plan.
+
+## D-013 No aws:SourceAccount condition on API Gateway service-role trust — ACCEPTED 2026-12-04 (pending apply)
+Observed: with `aws:SourceAccount` in the trust policy, every ingress call returned HTTP 500 with "API Gateway does not have permission to assume the provided role" (from TestInvokeMethod). The CloudWatch logging role had the same problem, so access logs stayed empty. Fix: plain `apigateway.amazonaws.com` trust. Mitigation: attaching a role to an API requires `iam:PassRole`, which other accounts can't get. A generic "always add SourceAccount" rule doesn't fit every AWS service. Test it.
+
+## D-014 RDP redelivery policy — PROPOSED 2026-12-04 (operator decision)
+Observed in M2: with `maxRedeliveryCount: 10` and no redelivery delay, a failing ingress got 11 attempts in about 10 s (bursts of 3, one per connection) and the message went to the DMQ. Any API Gateway blip or redeploy over about 10 s needs a manual replay.
+Options, all supported by broker 10.26 (verified in its SEMP spec):
+- **A. Backoff plus long bound (recommended):** `redeliveryDelayEnabled: true`, initial 1000 ms, multiplier 200 (x2), max 60000 ms; `maxRedeliveryCount: 0` (forever); `respectTtlEnabled: true`, `maxTtl: 86400`, so after 24 h a message expires to the DMQ. REST consumer `rejectedStatusCodeList: "413,415"` sends permanent ingress errors straight to the DMQ. Rides out outages up to 24 h without manual work. Trade-off: one permanently failing message is retried at most once a minute for a day.
+- B. Backoff with a finite count, e.g. 20 attempts ≈ 15 min, then DMQ.
+- C. Keep the current settings (fast DMQ, manual replay).
+
 ## D-007 Repository under version control — ACCEPTED 2026-12-03
 `git init -b main` was run in `Solace-Test/`; no commits yet. Checked with `git check-ignore` that `*.tfstate`, `*.tfvars`, `.env` and `bin/` are ignored and that `*.tfvars.example` is still tracked.
